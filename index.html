@@ -328,9 +328,15 @@ function getDur(blob){return new Promise(res=>{
 function toast(msg){
   const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>{t.hidden=true;},2200);
 }
+const normS=t=>String(t||'').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g,'');
 function filt(ids){
-  const q=query.trim().normalize('NFC').toLowerCase();if(!q)return ids;
-  return ids.filter(id=>{const s=byId(id);return s&&(s.title+' '+(s.artist||'')).normalize('NFC').toLowerCase().indexOf(q)>=0;});
+  const toks=normS(query).split(/\s+/).filter(Boolean);
+  if(!toks.length)return ids;
+  return ids.filter(id=>{
+    const s=byId(id);if(!s)return false;
+    const hay=normS(s.title+' '+(s.artist||'')+' '+(s.name||''));
+    return toks.every(t=>hay.indexOf(t)>=0);
+  });
 }
 function viewIds(){
   if(view.tab==='all')return filt(songs.map(s=>s.id));
@@ -471,7 +477,7 @@ seek.addEventListener('change',()=>{
 
 /* ---------- rendering ---------- */
 function renderStatus(){
-  $('#status').textContent=songs.length+'곡 · '+((persistOK&&!storeFail)?'이 기기에 저장돼요':'이번 방문 동안만 유지돼요');
+  $('#status').textContent=songs.length+'곡 · '+((persistOK&&!storeFail)?'이 기기에 저장돼요':'이번 방문 동안만 유지돼요')+' · v7';
 }
 function rowHTML(s,i){
   const cur=s.id===curId();
@@ -673,7 +679,8 @@ document.addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer&&e.dat
 /* ---------- boot ---------- */
 $('#addBtn').innerHTML=ic('plus',18)+'mp3 추가';
 $('#searchIc').innerHTML=ic('search',18);
-$('#q').addEventListener('input',e=>{query=e.target.value;renderList();});
+const onQ=e=>{if(query!==e.target.value){query=e.target.value;renderList();}};
+['input','keyup','compositionupdate','compositionend','change','search'].forEach(ev=>$('#q').addEventListener(ev,onQ));
 $('#q').addEventListener('keydown',e=>{if(e.key==='Enter')e.target.blur();});
 $('#shuf').innerHTML=ic('shuffle');$('#prev').innerHTML=ic('prev',26);$('#next').innerHTML=ic('next',26);
 document.addEventListener('gesturestart',e=>e.preventDefault());
