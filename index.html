@@ -246,16 +246,22 @@ let urlCache=null, seeking=false, toastT=null;
 
 /* ---------- storage (IndexedDB) ---------- */
 function openDB(){return new Promise((res,rej)=>{try{
-  const r=indexedDB.open('naeumak-player',1);
-  r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('songs',{keyPath:'id'});d.createObjectStore('meta',{keyPath:'k'});};
+  const r=indexedDB.open('naeumak-player',2);
+  r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains('songs'))d.createObjectStore('songs',{keyPath:'id'});if(!d.objectStoreNames.contains('meta'))d.createObjectStore('meta',{keyPath:'k'});if(!d.objectStoreNames.contains('files'))d.createObjectStore('files',{keyPath:'id'});};
   r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);
 }catch(e){rej(e);}});}
 function tx(store,mode,fn){return new Promise((res,rej)=>{
   const t=db.transaction(store,mode);const r=fn(t.objectStore(store));
   t.oncomplete=()=>res(r&&r.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);
 });}
-async function dbPut(rec){if(!db)return;try{await tx('songs','readwrite',s=>s.put(rec));}catch(e){storeFail=true;renderStatus();}}
-async function dbDel(id){if(!db)return;try{await tx('songs','readwrite',s=>s.delete(id));}catch(e){}}
+async function dbPut(rec){if(!db)return;try{const m=Object.assign({},rec);delete m.blob;await tx('songs','readwrite',s=>s.put(m));}catch(e){storeFail=true;renderStatus();}}
+async function dbPutFile(id,data,type){if(!db)return false;try{await tx('files','readwrite',s=>s.put({id:id,data:data,type:type}));return true;}catch(e){storeFail=true;renderStatus();return false;}}
+async function getBlob(s){
+  if(s.blob)return s.blob;
+  if(db){try{const f=await tx('files','readonly',st=>st.get(s.id));if(f&&f.data)return new Blob([f.data],{type:f.type||'audio/mpeg'});}catch(e){}}
+  return null;
+}
+async function dbDel(id){if(!db)return;try{await tx('songs','readwrite',s=>s.delete(id));await tx('files','readwrite',s=>s.delete(id));}catch(e){}}
 async function savePl(){if(!db)return;try{await tx('meta','readwrite',s=>s.put({k:'playlists',v:playlists}));}catch(e){}}
 async function initDB(){
   try{
@@ -303,7 +309,9 @@ async function addFiles(fl){
     if(songs.some(s=>s.name===f.name&&s.size===f.size))continue;
     const {title,artist}=parseName(f.name);
     const rec={id:uid(),name:f.name,size:f.size,title,artist,blob:f,added:Date.now(),dur:0};
-    songs.push(rec);added.push(rec);await dbPut(rec);
+    songs.push(rec);added.push(rec);
+    try{await dbPutFile(rec.id,await f.arrayBuffer(),f.type||'audio/mpeg');}catch(e){storeFail=true;}
+    await dbPut(rec);
   }
   sortSongs();render();
   toast(added.length?added.length+'곡을 추가했어요':'이미 추가된 곡이에요');
@@ -314,13 +322,21 @@ async function addFiles(fl){
 }
 
 /* ---------- playback ---------- */
-function loadSong(s){
+const SILENT='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+let unlocked=false, playTok=0;
+function loadBlob(blob){
   if(urlCache)URL.revokeObjectURL(urlCache);
-  urlCache=URL.createObjectURL(s.blob);audio.src=urlCache;
+  urlCache=URL.createObjectURL(blob);audio.src=urlCache;
 }
 async function playAt(i){
   const s=byId(queue[i]);if(!s)return;
-  qi=i;loadSong(s);updateMeta(s);render();
+  const tok=++playTok;
+  qi=i;updateMeta(s);render();
+  if(!unlocked){unlocked=true;try{audio.src=SILENT;audio.play().catch(()=>{});}catch(e){}}
+  const blob=await getBlob(s);
+  if(tok!==playTok)return;
+  if(!blob){toast('파일을 읽을 수 없어요. mp3를 다시 추가해 주세요');return;}
+  loadBlob(blob);
   try{await audio.play();}catch(e){}
 }
 function startQueue(ids,i){if(!ids.length)return;queue=ids.slice();playAt(i);}
@@ -347,7 +363,7 @@ function togglePlay(){
   if(audio.paused)audio.play().catch(()=>{});else audio.pause();
 }
 function stopAll(){
-  audio.pause();audio.removeAttribute('src');audio.load();
+  playTok++;audio.pause();audio.removeAttribute('src');audio.load();
   if(urlCache){URL.revokeObjectURL(urlCache);urlCache=null;}
   queue=[];qi=-1;
   try{if('mediaSession' in navigator)navigator.mediaSession.metadata=null;}catch(e){}
@@ -382,7 +398,7 @@ document.addEventListener('keydown',e=>{
 
 audio.addEventListener('play',()=>{try{navigator.mediaSession.playbackState='playing';}catch(e){}document.body.classList.add('is-playing');renderPlayer();});
 audio.addEventListener('pause',()=>{try{navigator.mediaSession.playbackState='paused';}catch(e){}document.body.classList.remove('is-playing');renderPlayer();});
-audio.addEventListener('ended',()=>next(true));
+audio.addEventListener('ended',()=>{if(audio.src.indexOf('data:')===0)return;next(true);});
 audio.addEventListener('loadedmetadata',()=>{$('#dur').textContent=fmt(audio.duration);posState();});
 audio.addEventListener('timeupdate',()=>{
   if(seeking)return;
@@ -390,7 +406,7 @@ audio.addEventListener('timeupdate',()=>{
   seek.value=Math.round(pct*10);seek.style.setProperty('--p',pct+'%');
   $('#cur').textContent=fmt(audio.currentTime);
 });
-audio.addEventListener('error',()=>{if(audio.getAttribute('src'))toast('재생할 수 없는 파일이에요');});
+audio.addEventListener('error',()=>{if(audio.getAttribute('src')&&audio.src.indexOf('data:')!==0)toast('재생할 수 없는 파일이에요');});
 seek.addEventListener('pointerdown',()=>{seeking=true;});
 seek.addEventListener('input',()=>{
   const d=audio.duration;if(!(d>0))return;
