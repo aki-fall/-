@@ -263,6 +263,28 @@ async function getBlob(s){
 }
 async function dbDel(id){if(!db)return;try{await tx('songs','readwrite',s=>s.delete(id));await tx('files','readwrite',s=>s.delete(id));}catch(e){}}
 async function savePl(){if(!db)return;try{await tx('meta','readwrite',s=>s.put({k:'playlists',v:playlists}));}catch(e){}}
+let lastSave=0;
+async function saveState(force){
+  if(!db||qi<0)return;
+  const now=Date.now();if(!force&&now-lastSave<2000)return;lastSave=now;
+  try{await tx('meta','readwrite',s=>s.put({k:'state',v:{queue:queue,qi:qi,t:audio.currentTime||0,shuffle:shuffle,repeat:repeat}}));}catch(e){}
+}
+async function restoreState(){
+  if(!db)return;
+  try{
+    const m=await tx('meta','readonly',s=>s.get('state'));const st=m&&m.v;
+    if(!st||!st.queue||!st.queue.length)return;
+    const cur=st.queue[st.qi];
+    const q=st.queue.filter(id=>byId(id));
+    const idx=q.indexOf(cur);if(idx<0)return;
+    const s=byId(cur);const blob=await getBlob(s);if(!blob)return;
+    queue=q;qi=idx;shuffle=!!st.shuffle;repeat=st.repeat||'off';
+    loadBlob(blob);updateMeta(s);
+    const t=st.t||0;
+    audio.addEventListener('loadedmetadata',()=>{if(t>0&&t<audio.duration)audio.currentTime=t;},{once:true});
+    render();
+  }catch(e){}
+}
 async function initDB(){
   try{
     db=await openDB();
@@ -336,7 +358,7 @@ async function playAt(i){
   const blob=await getBlob(s);
   if(tok!==playTok)return;
   if(!blob){toast('파일을 읽을 수 없어요. mp3를 다시 추가해 주세요');return;}
-  loadBlob(blob);
+  loadBlob(blob);saveState(true);
   try{await audio.play();}catch(e){}
 }
 function startQueue(ids,i){if(!ids.length)return;queue=ids.slice();playAt(i);}
@@ -407,6 +429,10 @@ audio.addEventListener('timeupdate',()=>{
   $('#cur').textContent=fmt(audio.currentTime);
 });
 audio.addEventListener('error',()=>{if(audio.getAttribute('src')&&audio.src.indexOf('data:')!==0)toast('재생할 수 없는 파일이에요');});
+audio.addEventListener('timeupdate',()=>saveState());
+audio.addEventListener('pause',()=>saveState(true));
+document.addEventListener('visibilitychange',()=>{if(document.hidden)saveState(true);});
+window.addEventListener('pagehide',()=>saveState(true));
 seek.addEventListener('pointerdown',()=>{seeking=true;});
 seek.addEventListener('input',()=>{
   const d=audio.duration;if(!(d>0))return;
@@ -600,7 +626,7 @@ $('#addBtn').innerHTML=ic('plus',18)+'mp3 추가';
 $('#shuf').innerHTML=ic('shuffle');$('#prev').innerHTML=ic('prev',26);$('#next').innerHTML=ic('next',26);
 setupMedia();
 render();
-initDB().then(render);
+initDB().then(async()=>{render();await restoreState();});
 })();
 </script>
 
