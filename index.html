@@ -150,6 +150,7 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 .listhead.sel{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);padding:8px 0}
 .row.picked{background:var(--surface2)}
 .pill:disabled{opacity:.45;cursor:default}
+.tempbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:10px;border-radius:12px;background:var(--surface2);font-weight:500}
 /* sheet */
 .sheetwrap{position:fixed;inset:0;z-index:50;display:flex;align-items:flex-end;justify-content:center}
 .backdrop{position:absolute;inset:0;background:rgba(10,12,20,.5)}
@@ -253,7 +254,7 @@ let db=null, persistOK=false, storeFail=false;
 let songs=[], playlists=[];
 let queue=[], qi=-1, shuffle=false, repeat='off';
 let view={tab:'all',plId:null};
-let query='', selMode=false, sel=new Set();
+let query='', selMode=false, sel=new Set(), tempIds=null;
 let urlCache=null, seeking=false, toastT=null;
 
 /* ---------- storage (IndexedDB) ---------- */
@@ -339,7 +340,7 @@ function filt(ids){
   });
 }
 function viewIds(){
-  if(view.tab==='all')return filt(songs.map(s=>s.id));
+  if(view.tab==='all')return filt(tempIds?tempIds.filter(id=>byId(id)):songs.map(s=>s.id));
   const pl=playlists.find(p=>p.id===view.plId);
   return pl?filt(pl.songIds.filter(id=>byId(id))):[];
 }
@@ -477,7 +478,7 @@ seek.addEventListener('change',()=>{
 
 /* ---------- rendering ---------- */
 function renderStatus(){
-  $('#status').textContent=songs.length+'곡 · '+((persistOK&&!storeFail)?'이 기기에 저장돼요':'이번 방문 동안만 유지돼요')+' · v7';
+  $('#status').textContent=songs.length+'곡 · '+((persistOK&&!storeFail)?'이 기기에 저장돼요':'이번 방문 동안만 유지돼요')+' · v8';
 }
 function rowHTML(s,i){
   const cur=s.id===curId();
@@ -504,6 +505,10 @@ function plDetailHTML(){
   (selMode?selHead():`<div class="listhead">${actionsHTML(`<button class="pill" type="button" data-act="addtopl">${ic('plus',18)}곡 추가</button>`)}</div>`)+
   (ids.length?`<ol class="songs">${ids.map((id,i)=>rowHTML(byId(id),i)).join('')}</ol>`:`<p class="hint">${query.trim()?'검색 결과가 없어요.':'비어 있어요. 곡 추가 버튼으로 담아 보세요.'}</p>`);
 }
+function tempBar(){
+  const n=tempIds.filter(id=>byId(id)).length;
+  return `<div class="tempbar"><span>선택한 ${n}곡만 보는 중</span><button class="pill" type="button" data-act="tempclear">전체 곡 보기</button></div>`;
+}
 function selHead(){
   const dis=sel.size?'':' disabled';
   return `<div class="listhead sel"><span class="count">${sel.size}곡 선택</span><div class="lh-actions"><button class="pill primary" type="button" data-act="selplay"${dis}>${ic('play',18)}선택 재생</button><button class="pill" type="button" data-act="seladd"${dis}>재생목록에 담기</button><button class="pill" type="button" data-act="selall">전체 선택</button><button class="pill" type="button" data-act="selcancel">취소</button></div></div>`;
@@ -514,7 +519,7 @@ function renderList(){
   if(view.tab==='all'){
     if(!songs.length){el.innerHTML=emptyHTML();return;}
     const ids=viewIds();
-    el.innerHTML=(selMode?selHead():`<div class="listhead"><span class="count">${ids.length}곡</span>${actionsHTML()}</div>`)+
+    el.innerHTML=(tempIds?tempBar():'')+(selMode?selHead():`<div class="listhead"><span class="count">${ids.length}곡</span>${actionsHTML()}</div>`)+
       (ids.length?`<ol class="songs">${ids.map((id,i)=>rowHTML(byId(id),i)).join('')}</ol>`:`<p class="hint">검색 결과가 없어요.</p>`);
   }else el.innerHTML=view.plId?plDetailHTML():plIndexHTML();
 }
@@ -656,8 +661,9 @@ $('#list').addEventListener('click',e=>{
   else if(act==='selmode'){selMode=true;sel.clear();renderList();}
   else if(act==='selcancel'){resetSel();renderList();}
   else if(act==='selall'){const ids=viewIds();if(ids.every(i=>sel.has(i)))sel.clear();else ids.forEach(i=>sel.add(i));renderList();}
-  else if(act==='selplay'){const ids=viewIds().filter(i=>sel.has(i));if(!ids.length)return;resetSel();startQueue(ids,0);toast(ids.length+'곡만 임시로 재생해요');}
+  else if(act==='selplay'){const ids=viewIds().filter(i=>sel.has(i));if(!ids.length)return;resetSel();if(view.tab==='all')tempIds=ids.slice();startQueue(ids,0);toast(ids.length+'곡만 임시로 재생해요');}
   else if(act==='seladd'){if(sel.size)addManySheet();}
+  else if(act==='tempclear'){tempIds=null;clearSearch();renderList();}
 });
 $('#sheetWrap').addEventListener('click',e=>{
   if(e.target.closest('[data-close]')){closeSheet();return;}
