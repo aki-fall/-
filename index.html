@@ -84,7 +84,7 @@ h1{margin:0;font:700 28px/1.1 var(--display);letter-spacing:-.02em}
 .empty p{margin:0;color:var(--muted);max-width:34ch}
 .hint{color:var(--muted);margin:8px 0}
 
-input[type=text]{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--fg);font:16px var(--body)}
+input[type=text],input[type=search]{-webkit-appearance:none;appearance:none;width:100%;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--fg);font:16px var(--body)}
 .newpl{display:flex;gap:8px;margin-bottom:14px}
 .newpl input{flex:1;min-width:0}
 .pls{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
@@ -141,6 +141,14 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.player.playing .discsvg,.is-playing .row.cur .eq i{animation:none!important}}
 
+.search{position:relative}
+.search input{padding-left:40px}
+.search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
+.chk{width:22px;height:22px;border-radius:50%;border:2px solid var(--muted);display:grid;place-items:center;justify-self:center;color:var(--accent-fg)}
+.chk.on{background:var(--accent);border-color:var(--accent)}
+.listhead.sel{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);padding:8px 0}
+.row.picked{background:var(--surface2)}
+.pill:disabled{opacity:.45;cursor:default}
 /* sheet */
 .sheetwrap{position:fixed;inset:0;z-index:50;display:flex;align-items:flex-end;justify-content:center}
 .backdrop{position:absolute;inset:0;background:rgba(10,12,20,.5)}
@@ -176,6 +184,7 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
       <button role="tab" data-tab="all" aria-selected="true" type="button">전곡</button>
       <button role="tab" data-tab="pl" aria-selected="false" type="button">재생목록</button>
     </div>
+    <div class="search" id="searchBox"><span id="searchIc"></span><input type="search" id="q" placeholder="제목·아티스트 검색" autocomplete="off" enterkeyhint="search" aria-label="곡 검색"></div>
     <div id="list"></div>
   </main>
 
@@ -231,7 +240,8 @@ const P={
   more:'<circle cx="5" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.8" fill="currentColor" stroke="none"/>',
   back:'<path d="M15 5l-7 7 7 7"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',
-  check:'<path d="M5 12l5 5 9-10"/>'
+  check:'<path d="M5 12l5 5 9-10"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>'
 };
 const ic=(n,sz=22)=>`<svg class="ic" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -242,6 +252,7 @@ let db=null, persistOK=false, storeFail=false;
 let songs=[], playlists=[];
 let queue=[], qi=-1, shuffle=false, repeat='off';
 let view={tab:'all',plId:null};
+let query='', selMode=false, sel=new Set();
 let urlCache=null, seeking=false, toastT=null;
 
 /* ---------- storage (IndexedDB) ---------- */
@@ -316,10 +327,24 @@ function getDur(blob){return new Promise(res=>{
 function toast(msg){
   const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>{t.hidden=true;},2200);
 }
+function filt(ids){
+  const q=query.trim().toLowerCase();if(!q)return ids;
+  return ids.filter(id=>{const s=byId(id);return s&&(s.title+' '+(s.artist||'')).toLowerCase().indexOf(q)>=0;});
+}
 function viewIds(){
-  if(view.tab==='all')return songs.map(s=>s.id);
+  if(view.tab==='all')return filt(songs.map(s=>s.id));
   const pl=playlists.find(p=>p.id===view.plId);
-  return pl?pl.songIds.filter(id=>byId(id)):[];
+  return pl?filt(pl.songIds.filter(id=>byId(id))):[];
+}
+function resetSel(){selMode=false;sel.clear();}
+function clearSearch(){query='';const q=$('#q');if(q)q.value='';}
+function toggleSel(id){if(sel.has(id))sel.delete(id);else sel.add(id);renderList();}
+function addManySheet(){
+  const ids=[...sel].join(',');
+  openSheet(`<h3>${sel.size}곡을 재생목록에 담기</h3>
+    ${playlists.map(p=>`<button class="sbtn" type="button" data-sa="toPlMany" data-ids="${ids}" data-pid="${p.id}"><span>${esc(p.name)}</span></button>`).join('')}
+    <form class="sform" data-form="newAndAddMany" data-ids="${ids}"><input type="text" name="n" placeholder="새 재생목록 이름" maxlength="40" autocomplete="off" aria-label="새 재생목록 이름"><button class="pill primary" type="submit">만들고 추가</button></form>
+    <button class="sbtn ghost" type="button" data-close>닫기</button>`);
 }
 
 /* ---------- adding files ---------- */
@@ -449,13 +474,13 @@ function renderStatus(){
 }
 function rowHTML(s,i){
   const cur=s.id===curId();
-  const ix=cur?'<span class="eq"><i></i><i></i><i></i></span>':(i+1);
-  return `<li class="row${cur?' cur':''}" data-id="${s.id}" data-i="${i}">
+  const ix=selMode?`<span class="chk${sel.has(s.id)?' on':''}">${sel.has(s.id)?ic('check',14):''}</span>`:(cur?'<span class="eq"><i></i><i></i><i></i></span>':(i+1));
+  return `<li class="row${cur?' cur':''}${selMode&&sel.has(s.id)?' picked':''}" data-id="${s.id}" data-i="${i}">
     <button class="rowmain" type="button" data-act="play"><span class="ix">${ix}</span><span class="meta"><b>${esc(s.title)}</b><small>${esc(s.artist||'아티스트 정보 없음')}</small></span><span class="d">${s.dur?fmt(s.dur):''}</span></button>
-    <button class="more" type="button" data-act="more" aria-label="${esc(s.title)} 더보기">${ic('more')}</button></li>`;
+    ${selMode?'':`<button class="more" type="button" data-act="more" aria-label="${esc(s.title)} 더보기">${ic('more')}</button>`}</li>`;
 }
 function actionsHTML(extra){
-  return `<div class="lh-actions"><button class="pill primary" type="button" data-act="playall">${ic('play',18)}전체 재생</button><button class="pill" type="button" data-act="shuffleall">${ic('shuffle',18)}셔플</button>${extra||''}</div>`;
+  return `<div class="lh-actions"><button class="pill primary" type="button" data-act="playall">${ic('play',18)}전체 재생</button><button class="pill" type="button" data-act="shuffleall">${ic('shuffle',18)}셔플</button>${extra||''}<button class="pill" type="button" data-act="selmode">선택</button></div>`;
 }
 function emptyHTML(){
   return `<div class="empty"><h2>아직 들을 곡이 없어요</h2><p>오른쪽 위 버튼을 눌러 파일 앱에 받아 둔 mp3를 고르세요. 여러 곡을 한 번에 고를 수 있어요.</p><button class="pill primary" type="button" data-act="addfiles">${ic('plus',18)}mp3 추가</button></div>`;
@@ -469,13 +494,21 @@ function plDetailHTML(){
   if(!pl){view.plId=null;return plIndexHTML();}
   const ids=viewIds();
   return `<div class="pl-head"><button class="ibtn" type="button" data-act="backpl" aria-label="재생목록 목록으로">${ic('back')}</button><div><h2>${esc(pl.name)}</h2><small>${ids.length}곡</small></div><button class="ibtn" type="button" data-act="plmenu" aria-label="재생목록 설정">${ic('more')}</button></div>`+
-  `<div class="listhead">${actionsHTML(`<button class="pill" type="button" data-act="addtopl">${ic('plus',18)}곡 추가</button>`)}</div>`+
-  (ids.length?`<ol class="songs">${ids.map((id,i)=>rowHTML(byId(id),i)).join('')}</ol>`:`<p class="hint">비어 있어요. 곡 추가 버튼으로 담아 보세요.</p>`);
+  (selMode?selHead():`<div class="listhead">${actionsHTML(`<button class="pill" type="button" data-act="addtopl">${ic('plus',18)}곡 추가</button>`)}</div>`)+
+  (ids.length?`<ol class="songs">${ids.map((id,i)=>rowHTML(byId(id),i)).join('')}</ol>`:`<p class="hint">${query.trim()?'검색 결과가 없어요.':'비어 있어요. 곡 추가 버튼으로 담아 보세요.'}</p>`);
+}
+function selHead(){
+  const dis=sel.size?'':' disabled';
+  return `<div class="listhead sel"><span class="count">${sel.size}곡 선택</span><div class="lh-actions"><button class="pill primary" type="button" data-act="selplay"${dis}>${ic('play',18)}선택 재생</button><button class="pill" type="button" data-act="seladd"${dis}>재생목록에 담기</button><button class="pill" type="button" data-act="selall">전체 선택</button><button class="pill" type="button" data-act="selcancel">취소</button></div></div>`;
 }
 function renderList(){
   const el=$('#list');
+  $('#searchBox').hidden=(view.tab==='pl'&&!view.plId)||(view.tab==='all'&&!songs.length);
   if(view.tab==='all'){
-    el.innerHTML=songs.length?`<div class="listhead"><span class="count">${songs.length}곡</span>${actionsHTML()}</div><ol class="songs">${songs.map((s,i)=>rowHTML(s,i)).join('')}</ol>`:emptyHTML();
+    if(!songs.length){el.innerHTML=emptyHTML();return;}
+    const ids=viewIds();
+    el.innerHTML=(selMode?selHead():`<div class="listhead"><span class="count">${ids.length}곡</span>${actionsHTML()}</div>`)+
+      (ids.length?`<ol class="songs">${ids.map((id,i)=>rowHTML(byId(id),i)).join('')}</ol>`:`<p class="hint">검색 결과가 없어요.</p>`);
   }else el.innerHTML=view.plId?plDetailHTML():plIndexHTML();
 }
 function renderPlayer(){
@@ -548,6 +581,11 @@ function sheetAction(b){
     else toast('이미 담겨 있어요');
     closeSheet();renderList();
   }
+  else if(a==='toPlMany'){
+    const p=playlists.find(x=>x.id===pid);const ids=(b.dataset.ids||'').split(',').filter(Boolean);
+    if(p){let n=0;ids.forEach(i=>{if(!p.songIds.includes(i)){p.songIds.push(i);n++;}});savePl();toast('"'+p.name+'"에 '+n+'곡을 담았어요');}
+    closeSheet();resetSel();renderList();
+  }
   else if(a==='rmFromPl'){
     const p=playlists.find(x=>x.id===view.plId);
     if(p){const cur=curId();p.songIds=p.songIds.filter(x=>x!==id);savePl();}
@@ -579,6 +617,11 @@ document.addEventListener('submit',e=>{
     const p=newPl(f.elements.n.value);
     if(!p){toast('이름을 입력하세요');return;}
     p.songIds.push(f.dataset.id);savePl();closeSheet();renderList();toast('"'+p.name+'"에 담았어요');
+  }else if(f.dataset.form==='newAndAddMany'){
+    const p=newPl(f.elements.n.value);
+    if(!p){toast('이름을 입력하세요');return;}
+    f.dataset.ids.split(',').filter(Boolean).forEach(i=>{if(!p.songIds.includes(i))p.songIds.push(i);});
+    savePl();closeSheet();resetSel();renderList();toast('"'+p.name+'"에 담았어요');
   }else if(f.dataset.form==='pick'){
     const pl=playlists.find(p=>p.id===view.plId);
     const ids=new FormData(f).getAll('s');
@@ -594,22 +637,27 @@ document.addEventListener('submit',e=>{
 $('#list').addEventListener('click',e=>{
   const b=e.target.closest('[data-act]');if(!b)return;
   const act=b.dataset.act;const row=b.closest('.row');const id=row&&row.dataset.id;
-  if(act==='play')startQueue(viewIds(),+row.dataset.i);
+  if(act==='play'){if(selMode)toggleSel(id);else startQueue(viewIds(),+row.dataset.i);}
   else if(act==='more')songMenu(id);
   else if(act==='playall'){shuffle=false;startQueue(viewIds(),0);}
   else if(act==='shuffleall'){const ids=viewIds();shuffle=true;startQueue(ids,Math.floor(Math.random()*ids.length));}
-  else if(act==='openpl'){view.plId=b.dataset.pid;renderList();}
-  else if(act==='backpl'){view.plId=null;renderList();}
+  else if(act==='openpl'){view.plId=b.dataset.pid;resetSel();clearSearch();renderList();}
+  else if(act==='backpl'){view.plId=null;resetSel();clearSearch();renderList();}
   else if(act==='plmenu')plMenu();
   else if(act==='addtopl')pickSheet();
   else if(act==='addfiles')$('#file').click();
+  else if(act==='selmode'){selMode=true;sel.clear();renderList();}
+  else if(act==='selcancel'){resetSel();renderList();}
+  else if(act==='selall'){const ids=viewIds();if(ids.every(i=>sel.has(i)))sel.clear();else ids.forEach(i=>sel.add(i));renderList();}
+  else if(act==='selplay'){const ids=viewIds().filter(i=>sel.has(i));if(!ids.length)return;resetSel();startQueue(ids,0);toast(ids.length+'곡만 임시로 재생해요');}
+  else if(act==='seladd'){if(sel.size)addManySheet();}
 });
 $('#sheetWrap').addEventListener('click',e=>{
   if(e.target.closest('[data-close]')){closeSheet();return;}
   const b=e.target.closest('[data-sa]');if(b)sheetAction(b);
 });
 document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>{
-  view.tab=b.dataset.tab;if(view.tab==='pl')view.plId=null;render();
+  view.tab=b.dataset.tab;if(view.tab==='pl')view.plId=null;resetSel();clearSearch();render();
 }));
 $('#addBtn').addEventListener('click',()=>$('#file').click());
 $('#file').addEventListener('change',e=>{const f=e.target.files;if(f&&f.length)addFiles(f);e.target.value='';});
@@ -623,6 +671,9 @@ document.addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer&&e.dat
 
 /* ---------- boot ---------- */
 $('#addBtn').innerHTML=ic('plus',18)+'mp3 추가';
+$('#searchIc').innerHTML=ic('search',18);
+$('#q').addEventListener('input',e=>{query=e.target.value;renderList();});
+$('#q').addEventListener('keydown',e=>{if(e.key==='Enter')e.target.blur();});
 $('#shuf').innerHTML=ic('shuffle');$('#prev').innerHTML=ic('prev',26);$('#next').innerHTML=ic('next',26);
 setupMedia();
 render();
