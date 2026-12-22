@@ -329,8 +329,8 @@ function toast(msg){
   const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>{t.hidden=true;},2200);
 }
 function filt(ids){
-  const q=query.trim().toLowerCase();if(!q)return ids;
-  return ids.filter(id=>{const s=byId(id);return s&&(s.title+' '+(s.artist||'')).toLowerCase().indexOf(q)>=0;});
+  const q=query.trim().normalize('NFC').toLowerCase();if(!q)return ids;
+  return ids.filter(id=>{const s=byId(id);return s&&(s.title+' '+(s.artist||'')).normalize('NFC').toLowerCase().indexOf(q)>=0;});
 }
 function viewIds(){
   if(view.tab==='all')return filt(songs.map(s=>s.id));
